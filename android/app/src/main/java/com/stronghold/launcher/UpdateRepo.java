@@ -31,8 +31,12 @@ import java.util.regex.Pattern;
  */
 public final class UpdateRepo {
     private static final String TAG = "SHL-Repo";
+    /** 游戏本体仓库（上游）。 */
     public static final String REPO = "sganggs/Stronghold-Protocol";
+    /** 启动器自身仓库（我们的 GitHub Release，检查/下载启动器 APK 用）。 */
+    public static final String LAUNCHER_REPO = "acilu233/Stronghold-Protocol-Terminal";
     private static final String ATOM = "https://github.com/" + REPO + "/releases.atom";
+    private static final String LAUNCHER_ATOM = "https://github.com/" + LAUNCHER_REPO + "/releases.atom";
 
     /** 第三方 GitHub 加速镜像前缀（与游戏自带下载器同源）；直连在最后兜底。
      *  ⚠️ gh.llkk.cc 已确认死亡（两次 HEAD 探测均 000，真实代理请求也失败），已剔除。
@@ -60,11 +64,38 @@ public final class UpdateRepo {
         public String err;
     }
 
-    /** 拉取上游最新版本信息（网络方法，勿在主线程调用）。 */
-    public static Latest fetchLatest() {
+    /** 拉取游戏本体最新版本信息（网络方法，勿在主线程调用）。 */
+    public static Latest fetchLatest() { return fetchAtom(ATOM); }
+
+    /** 拉取启动器自身最新版本信息（网络方法，勿在主线程调用）。 */
+    public static Latest fetchLauncherLatest() { return fetchAtom(LAUNCHER_ATOM); }
+
+    /** 拉取一个 GitHub releases.atom 并解析最新 entry。
+     *  ⚠️ 直连失败（证书链/网络问题）时依次走镜像前缀 —— 与下载器同源兜底。
+     *  真机教训（MIX 2S/LineageOS）：直连 github.com 会报 CertPathValidatorException，
+     *  镜像（gh-proxy 等）证书正常，必须回退否则检查永远失败。 */
+    private static Latest fetchAtom(String atomUrl) {
+        Latest r = null;
+        // ① 直连
+        r = tryFetchAtom(atomUrl);
+        if (r != null && r.err == null) return r;
+        // ② 镜像回退（同一 atom URL 前缀化）
+        for (String p : MIRROR_PREFIXES) {
+            Latest m = tryFetchAtom(p + atomUrl);
+            if (m != null && m.err == null) return m;
+        }
+        // 全失败 → 返回直连的错误（最贴近真实原因）
+        if (r != null) return r;
+        Latest fallback = new Latest();
+        fallback.err = "网络错误：全部镜像均不可达";
+        return fallback;
+    }
+
+    /** 单次尝试拉取并解析 atom；失败返回带 err 的 Latest。 */
+    private static Latest tryFetchAtom(String url) {
         Latest r = new Latest();
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(ATOM).openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setRequestMethod("GET");
             c.setConnectTimeout(8000);
             c.setReadTimeout(8000);
@@ -111,6 +142,12 @@ public final class UpdateRepo {
     public static String fullUrl(String tag)   { return fileUrl(tag, ""); }
     public static String liteUrl(String tag)   { return fileUrl(tag, "-lite"); }
     public static String updateUrl(String tag) { return fileUrl(tag, "-update"); }
+
+    /** 启动器 APK 的 Release 附件直链（Stronghold-Protocol-Terminal-v<版本>-release.apk）。 */
+    public static String launcherApkUrl(String tag) {
+        return "https://github.com/" + LAUNCHER_REPO + "/releases/download/" + tag
+                + "/Stronghold-Protocol-Terminal-" + tag + "-release.apk";
+    }
 
     private static String fileUrl(String tag, String suffix) {
         return "https://github.com/" + REPO + "/releases/download/" + tag

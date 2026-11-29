@@ -114,6 +114,11 @@ public class MainActivity extends Activity {
     private ProgressBar updateProgressPb;
     private boolean updateDownloading = false;
     private String updateTag, updateName;
+    // ── 启动器自更新（双标签弹窗右侧页）──
+    private boolean launcherDownloading = false;
+    private String launcherTag;                       // 启动器待更新的 tag（如 v0.3.2）
+    private AlertDialog launcherInstallReadyDialog;   // 下载完成后「安装」确认框
+    private static final int REQ_INSTALL_APK = 9101;  // 系统安装器（REQUEST_INSTALL_PACKAGES 授权页）
     private final BroadcastReceiver updateProgressReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context ctx, Intent i) {
@@ -2064,9 +2069,14 @@ public class MainActivity extends Activity {
     private void doCheckUpdate() {
         final String cur = currentVersionText();
         showUpdateChecking(cur);
+        // 游戏包与启动器两个标签同时开查（各自独立状态，互不阻塞）
         new Thread(() -> {
             UpdateRepo.Latest r = UpdateRepo.fetchLatest();
             ui.post(() -> presentCheckResult(cur, r));
+        }).start();
+        new Thread(() -> {
+            UpdateRepo.Latest r = UpdateRepo.fetchLauncherLatest();
+            ui.post(() -> presentLauncherCheckResult(r));
         }).start();
     }
 
@@ -2099,22 +2109,46 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 打开「检查中」状态的对话框（不确定进度）。 */
+    /** 打开「检查中」状态的对话框（不确定进度）。顶部双标签：游戏包 | 启动器。 */
+    private TextView updateTabGame, updateTabLauncher;
+    private int updateTab = 0;                        // 0=游戏包 1=启动器
+    private CharSequence gameTabText = "", launcherTabText = "";  // 两页各自的正文
+    private int gameTabState = STATE_CHECKING, launcherTabState = STATE_CHECKING;
+    private int gameTabProgress = -1, launcherTabProgress = -1;
+
     private void showUpdateChecking(String cur) {
         updateDownloading = false;
+        launcherDownloading = false;
+        gameTabState = STATE_CHECKING; launcherTabState = STATE_CHECKING;
+        gameTabText = "正在检查…"; launcherTabText = "正在检查…";
+        gameTabProgress = -1; launcherTabProgress = -1;
+        updateTab = 0;
         if (updateDialog != null && updateDialog.isShowing()) updateDialog.dismiss();
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle("检查更新");
+        // 双标签头（类似浏览器窗口）：左「游戏包」右「启动器」，点击切换
+        android.widget.LinearLayout tabs = new android.widget.LinearLayout(this);
+        tabs.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        android.widget.LinearLayout.LayoutParams tl = new android.widget.LinearLayout.LayoutParams(0, dp(34), 1f);
+        tl.setMargins(dp(6), dp(4), dp(3), 0);
+        android.widget.LinearLayout.LayoutParams tr = new android.widget.LinearLayout.LayoutParams(0, dp(34), 1f);
+        tr.setMargins(dp(3), dp(4), dp(6), 0);
+        updateTabGame = makeUpdateTab("游戏包");
+        updateTabLauncher = makeUpdateTab("启动器");
+        tabs.addView(updateTabGame, tl);
+        tabs.addView(updateTabLauncher, tr);
         TextView tv = new TextView(this);
-        tv.setText("正在检查更新…\n\n当前版本：\n" + cur);
+        updateMsgTv = tv;
         tv.setTextColor(Color.parseColor("#C3CBC7"));
         tv.setTextSize(14f);
         ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updateProgressPb = pb;
         pb.setIndeterminate(true);
         pb.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), dp(8));
+        box.addView(tabs);
         box.addView(tv);
         box.addView(pb);
         // 更新日志可能很长 → 放进可滚动容器，弹窗高度受屏幕约束而不是无限撑开
@@ -2124,7 +2158,9 @@ public class MainActivity extends Activity {
         b.setPositiveButton("立即更新", (d, w) -> onUpdatePositive());
         b.setNegativeButton("稍后", (d, w) -> d.dismiss());
         AlertDialog d = b.show();
+        updateDialog = d;
         themeDialog(d);
+        renderUpdateTab();
         // 用户要求：更新/检查弹窗「点外面不关」，只能按关闭按钮或返回键退出；
         // 返回键在更新进行中会再弹一次确认，防止手滑把进度窗口关掉。
         d.setCanceledOnTouchOutside(false);
@@ -2141,19 +2177,193 @@ public class MainActivity extends Activity {
         d.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> d.dismiss());
         d.getButton(AlertDialog.BUTTON_POSITIVE).setVisibility(View.GONE);
         d.getButton(AlertDialog.BUTTON_NEGATIVE).setVisibility(View.GONE);
-        updateDialog = d;
-        updateMsgTv = tv;
-        updateProgressPb = pb;
         // 菜单项同步进入「检查中」；对话框关闭（且未在下载）时复位回「检查更新」
         if (menuUpdateItem != null) menuUpdateItem.setText("检查更新 · 检查中");
         d.setOnDismissListener(dlg -> {
-            if (!updateDownloading && menuUpdateItem != null) menuUpdateItem.setText("检查更新");
+            if (!updateDownloading && !launcherDownloading && menuUpdateItem != null) menuUpdateItem.setText("检查更新");
         });
+        renderUpdateTab();
     }
 
-    /** 更新对话框按下返回键：更新进行中弹二次确认，否则正常关闭（点外面永远不关）。 */
+    /** 构建一个更新页标签按钮（选中态薄荷描边，未选中灰绿）。 */
+    private TextView makeUpdateTab(String label) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setGravity(Gravity.CENTER);
+        t.setTextSize(13f);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(8), 0, dp(8), 0);
+        t.setOnClickListener(v -> {
+            updateTab = (v == updateTabLauncher) ? 1 : 0;
+            renderUpdateTab();
+        });
+        return t;
+    }
+
+    /** 按当前标签渲染正文/进度条/按钮（两页状态独立存储，切回来不丢）。 */
+    private void renderUpdateTab() {
+        if (updateTabGame == null || updateTabLauncher == null || updateDialog == null) return;
+        android.graphics.drawable.GradientDrawable sel = new android.graphics.drawable.GradientDrawable();
+        sel.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        sel.setColor(0x264ED8AF);
+        sel.setStroke(dp(2), 0xCC4ED8AF);
+        sel.setCornerRadius(dp(8));
+        android.graphics.drawable.GradientDrawable idle = new android.graphics.drawable.GradientDrawable();
+        idle.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        idle.setColor(0x14000000);
+        idle.setStroke(dp(1), 0x33594F4A);
+        idle.setCornerRadius(dp(8));
+        boolean gameSel = updateTab == 0;
+        updateTabGame.setBackground(gameSel ? sel : idle);
+        updateTabLauncher.setBackground(gameSel ? idle : sel);
+        updateTabGame.setTextColor(gameSel ? Color.parseColor("#59F4CA") : Color.parseColor("#8FA39B"));
+        updateTabLauncher.setTextColor(gameSel ? Color.parseColor("#8FA39B") : Color.parseColor("#59F4CA"));
+        boolean isGame = gameSel;
+        CharSequence txt = isGame ? gameTabText : launcherTabText;
+        int st = isGame ? gameTabState : launcherTabState;
+        int prog = isGame ? gameTabProgress : launcherTabProgress;
+        updateMsgTv.setText(txt != null ? txt.toString() : "");
+        if (st == STATE_CHECKING || st == STATE_DOWNLOADING) {
+            updateProgressPb.setVisibility(View.VISIBLE);
+            if (st == STATE_CHECKING || prog < 0) updateProgressPb.setIndeterminate(true);
+            else { updateProgressPb.setIndeterminate(false); updateProgressPb.setMax(100); updateProgressPb.setProgress(prog); }
+        } else {
+            updateProgressPb.setVisibility(View.GONE);
+        }
+        android.widget.Button pos = updateDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        android.widget.Button neg = updateDialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+        boolean showPos = (isGame ? (gameTabState == STATE_AVAILABLE && updateTag != null)
+                : (launcherTabState == STATE_AVAILABLE && launcherTag != null));
+        pos.setVisibility(showPos ? View.VISIBLE : View.GONE);
+        pos.setText("立即更新");
+        neg.setVisibility(View.VISIBLE);
+        neg.setText((isGame ? gameTabState : launcherTabState) == STATE_AVAILABLE ? "稍后" : "知道了");
+    }
+
+    /** 把某一边的状态写进两页缓存并渲染（若对话框开着）。 */
+    private void setUpdateTabState(boolean gamePage, int state, CharSequence text, int progress) {
+        if (gamePage) { gameTabState = state; gameTabText = text; gameTabProgress = progress; }
+        else { launcherTabState = state; launcherTabText = text; launcherTabProgress = progress; }
+        if (updateDialog != null && updateDialog.isShowing() && ((updateTab == 0) == gamePage)) {
+            renderUpdateTab();
+        }
+        // 菜单项：两页都空闲才复位
+        if (menuUpdateItem != null) {
+            boolean busy = gameTabState == STATE_DOWNLOADING || gameTabState == STATE_CHECKING
+                    || launcherTabState == STATE_DOWNLOADING || launcherTabState == STATE_CHECKING;
+            boolean avail = gameTabState == STATE_AVAILABLE || launcherTabState == STATE_AVAILABLE;
+            if (busy) menuUpdateItem.setText("检查更新 · " + (avail ? "有新版本" : "检查中"));
+            else if (avail) menuUpdateItem.setText("检查更新 · 有新版本");
+            else if (updateDialog == null || !updateDialog.isShowing()) menuUpdateItem.setText("检查更新");
+        }
+    }
+
+    /** 启动器页检查结果。 */
+    private void presentLauncherCheckResult(UpdateRepo.Latest r) {
+        String cur = currentVersionText();
+        if (r.err != null) {
+            setUpdateTabState(false, STATE_UPTODATE, "启动器最新：未能获取（" + r.err + "）\n（仓库：" + UpdateRepo.LAUNCHER_REPO + "）", 0);
+            return;
+        }
+        if (r.tag == null || r.tag.isEmpty()) {
+            setUpdateTabState(false, STATE_UPTODATE, "启动器最新：未能获取", 0);
+            return;
+        }
+        String curD = versionDigits(launcherVersion());
+        String latD = versionDigits(r.tag);
+        boolean has = !latD.isEmpty() && !latD.equals(curD);
+        String tagLine = (r.name != null && !r.name.isEmpty()) ? r.name : r.tag;
+        if (has) {
+            launcherTag = r.tag;
+            String notes = (r.notes != null && !r.notes.isEmpty()) ? ("\n\n更新内容：\n" + r.notes) : "";
+            setUpdateTabState(false, STATE_AVAILABLE, "当前版本：" + launcherVersion()
+                    + "\n\n启动器最新：\n" + tagLine + notes + "\n\n点「立即更新」下载 APK，完成后弹系统安装器确认安装。", -1);
+        } else {
+            setUpdateTabState(false, STATE_UPTODATE, "当前版本：" + launcherVersion() + "\n\n启动器最新：\n" + tagLine + "\n\n已是最新。", 0);
+        }
+    }
+
+    // ── 启动器 APK 下载与安装 ─────────────────────────────────────────────
+
+    /** 「立即更新」（启动器页）：下载 release APK → FileProvider → 系统安装器。 */
+    private void startLauncherApkDownload() {
+        final String tag = launcherTag;
+        if (tag == null || tag.isEmpty()) { showToast("缺少版本标识"); return; }
+        if (launcherDownloading) { showToast("启动器正在下载中…"); return; }
+        launcherDownloading = true;
+        setUpdateTabState(false, STATE_DOWNLOADING, "正在下载启动器 " + tag + "… 0%", 0);
+        new Thread(() -> {
+            File out = new File(getCacheDir(), "launcher-update.apk");
+            try {
+                UpdateRepo.downloadFast(UpdateRepo.launcherApkUrl(tag), out, (got, total, frac) -> {
+                    int pct = total > 0 ? (int) (frac * 100) : -1;
+                    String msg = total > 0
+                            ? "正在下载启动器 " + tag + "… " + pct + "%（" + (got / 1048576) + "/" + (total / 1048576) + " MB）"
+                            : "正在下载启动器 " + tag + "… " + (got / 1048576) + " MB";
+                    ui.post(() -> setUpdateTabState(false, STATE_DOWNLOADING, msg, pct));
+                });
+                ui.post(() -> {
+                    launcherDownloading = false;
+                    setUpdateTabState(false, STATE_DONE, "下载完成，请在弹出的安装器中确认安装。", 0);
+                    promptInstallApk(out);
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "launcher apk download failed", t);
+                ui.post(() -> {
+                    launcherDownloading = false;
+                    setUpdateTabState(false, STATE_ERROR, "下载失败：" + t.getMessage(), 0);
+                });
+            }
+        }).start();
+    }
+
+    /** 调系统安装器安装已下载的 APK。API24+ 不能用 file:// —— 走「前台 URL 下载」：
+     *  APK 在 cache 里，直接用 DownloadManager 的推荐做法太重；这里改走
+     *  「DownloadManager 预装完成回调」之外的简单路径：用 ContentResolver 无依赖方案不可行，
+     *  本项目无 androidx → 注册自实现 FileProvider 太重，改用系统「包安装器」公开 API：
+     *  API24+ 用 PackageInstaller.Session（无需 FileProvider，零依赖）。 */
+    private void promptInstallApk(File apk) {
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                // PackageInstaller 流式安装：零依赖（framework API），覆盖安装同签名包无需授权页
+                android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
+                android.content.pm.PackageInstaller.SessionParams params =
+                        new android.content.pm.PackageInstaller.SessionParams(
+                                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                int sessionId = pi.createSession(params);
+                android.content.pm.PackageInstaller.Session session = pi.openSession(sessionId);
+                try (java.io.OutputStream os = session.openWrite("launcher.apk", 0, apk.length());
+                     java.io.InputStream in = new java.io.FileInputStream(apk)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    session.fsync(os);
+                }
+                android.content.IntentSender status = null;
+                // 用户确认意图：弹出系统安装确认（覆盖安装同包名同签名）
+                android.app.PendingIntent pending = android.app.PendingIntent.getActivity(
+                        this, REQ_INSTALL_APK,
+                        new Intent(this, MainActivity.class).setAction("INSTALL_DONE"),
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31
+                                ? android.app.PendingIntent.FLAG_MUTABLE : 0));
+                session.commit(pending.getIntentSender());
+                session.close();
+                showToast("已提交系统安装，请在确认框里点「安装」");
+            } else {
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(android.net.Uri.fromFile(apk), "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "promptInstallApk", t);
+            showToast("无法调起安装器：" + t.getMessage());
+        }
+    }
+
+    /** 更新对话框按下返回键：任一页更新进行中弹二次确认，否则正常关闭（点外面永远不关）。 */
     private void onUpdateDialogBack() {
-        boolean busy = updateDownloading || NodeService.installing;
+        boolean busy = updateDownloading || launcherDownloading || NodeService.installing;
         if (busy) {
             confirmExitWhileUpdating();
         } else if (updateDialog != null && updateDialog.isShowing()) {
@@ -2175,62 +2385,13 @@ public class MainActivity extends Activity {
         d.setCanceledOnTouchOutside(false);
     }
 
-    /** 切换对话框到某个状态（文本/进度条/按钮）。 */
+    /** 切换对话框到某个状态（文本/进度条/按钮）。写入游戏页缓存并渲染当前页。 */
     private void updateDialogState(int state, String msg, int progress) {
-        if (updateDialog == null && menuUpdateItem == null) return;
-        // 顶部菜单「检查更新」项：随状态显示进度 / 结果（即使对话框已关闭也能从菜单看到）
-        if (menuUpdateItem != null) {
-            switch (state) {
-                case STATE_CHECKING:
-                    menuUpdateItem.setText("检查更新 · 检查中");
-                    break;
-                case STATE_DOWNLOADING:
-                    menuUpdateItem.setText(progress >= 0 ? ("检查更新 · " + progress + "%") : "检查更新 · 下载中");
-                    break;
-                case STATE_AVAILABLE:
-                    menuUpdateItem.setText("检查更新 · 有新版本");
-                    break;
-                case STATE_ERROR:
-                    menuUpdateItem.setText("检查更新 · 失败");
-                    break;
-                default: // STATE_UPTODATE / STATE_DONE
-                    menuUpdateItem.setText("检查更新");
-                    break;
-            }
-        }
-        if (updateDialog == null) return;
-        if (updateMsgTv != null) updateMsgTv.setText(msg != null ? msg : "");
-        if (updateProgressPb != null) {
-            if (state == STATE_CHECKING || state == STATE_DOWNLOADING) {
-                updateProgressPb.setVisibility(View.VISIBLE);
-                if (state == STATE_CHECKING || progress < 0) {
-                    updateProgressPb.setIndeterminate(true);
-                } else {
-                    updateProgressPb.setIndeterminate(false);
-                    updateProgressPb.setMax(100);
-                    updateProgressPb.setProgress(progress);
-                }
-            } else {
-                updateProgressPb.setVisibility(View.GONE);
-            }
-        }
-        Button pos = updateDialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        Button neg = updateDialog.getButton(AlertDialog.BUTTON_NEGATIVE);
-        if (pos != null) {
-            if (state == STATE_AVAILABLE) { pos.setVisibility(View.VISIBLE); pos.setText("立即更新"); }
-            else pos.setVisibility(View.GONE);
-        }
-        if (neg != null) {
-            if (state == STATE_CHECKING || state == STATE_DOWNLOADING || state == STATE_DONE) {
-                neg.setVisibility(View.GONE);
-            } else {
-                neg.setVisibility(View.VISIBLE);
-                neg.setText(state == STATE_AVAILABLE ? "稍后" : "知道了");
-            }
-        }
+        setUpdateTabState(true, state, msg, progress);
     }
 
     private void onUpdatePositive() {
+        if (updateTab == 1) { startLauncherApkDownload(); return; }   // 启动器页
         if (updateTag != null && !updateTag.isEmpty()) startLauncherUpdate(updateTag, updateName, false);
     }
 
