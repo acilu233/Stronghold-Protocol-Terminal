@@ -1985,6 +1985,42 @@ public class MainActivity extends Activity {
         return m.find() ? m.group(0) : "";
     }
 
+    /**
+     * 启动器版本比较（预发布版感知）：把 "0.3.2-alpha1" 解析成 0.3.2 + 1，
+     * alpha 无序号算 0、正式版算无限大。比较「远端是否比本地新」：
+     * 主版本段不同 → 按数字比；相同 → 比 alpha 序号（正式版 > 任何 alpha）。
+     * （alpha1/alpha2 的 versionDigits 都是 0.3.2，仅靠它比对会误判已是最新 —— 真机踩坑。）
+     */
+    private static long[] parseLauncherVer(String s) {
+        long[] out = {0, 0, 0, Long.MAX_VALUE};   // major.minor.patch + pre 序号（MAX=正式版）
+        if (s == null) return out;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d+)\\.(\\d+)(?:\\.(\\d+))?(?:-alpha(\\d+))?", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(s);
+        if (m.find()) {
+            out[0] = Long.parseLong(m.group(1));
+            out[1] = Long.parseLong(m.group(2));
+            out[2] = m.group(3) != null ? Long.parseLong(m.group(3)) : 0;
+            out[3] = m.group(4) != null ? Long.parseLong(m.group(4)) : Long.MAX_VALUE;
+        }
+        return out;
+    }
+
+    private static String launcherVersionDigits(String s) {
+        long[] v = parseLauncherVer(s);
+        return v[0] + "." + v[1] + "." + v[2] + (v[3] == Long.MAX_VALUE ? "" : "-alpha" + v[3]);
+    }
+
+    /** 远端启动器版本是否比本地新（含 alpha 序号比较）。 */
+    private boolean launcherRemoteNewer(String remoteTag) {
+        long[] a = parseLauncherVer(launcherVersion());
+        long[] b = parseLauncherVer(remoteTag);
+        for (int i = 0; i < 3; i++) {
+            if (b[i] != a[i]) return b[i] > a[i];
+        }
+        return b[3] > a[3];   // 主版本相同：正式版 > alphaN > alpha 更小序号
+    }
+
     /** 注入脚本点「检查更新」时走这里：弹原生对话框，检查中即显示进度，发现更新后原地显示下载进度。 */
     private void doCheckUpdate() {
         final String cur = currentVersionText();
@@ -2189,9 +2225,11 @@ public class MainActivity extends Activity {
             setUpdateTabState(false, STATE_UPTODATE, "启动器最新：未能获取", 0);
             return;
         }
-        String curD = versionDigits(launcherVersion());
-        String latD = versionDigits(r.tag);
-        boolean has = !latD.isEmpty() && !latD.equals(curD);
+        String curD = launcherVersionDigits(launcherVersion());
+        String latD = launcherVersionDigits(r.tag);
+        // 同时比较 versionCode（更可靠）：tag 数字相同但预发布序号不同（如 alpha1→alpha2）
+        // 时，versionDigits 会误判「已是最新」——alpha1/alpha2 都解析成 0.3.2（真机踩坑）。
+        boolean has = (!latD.isEmpty() && !latD.equals(curD)) || launcherRemoteNewer(r.tag);
         String tagLine = (r.name != null && !r.name.isEmpty()) ? r.name : r.tag;
         if (has) {
             launcherTag = r.tag;
