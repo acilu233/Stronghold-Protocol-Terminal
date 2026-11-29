@@ -31,6 +31,7 @@ import android.provider.MediaStore;
 import android.os.Environment;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
@@ -2031,15 +2032,9 @@ public class MainActivity extends Activity {
     // 「当前版本 / 上游最新版本」。游戏目录一个字节都不动，全部逻辑在启动器侧。
     // ======================================================================================
 
-    /** 当前版本文案：启动器 versionName + 游戏 stamp（install-stamp.txt）。 */
+    /** 当前版本文案：游戏包页只谈游戏 —— 游戏 stamp（install-stamp.txt），不提启动器版本。 */
     private String currentVersionText() {
-        String launcher = "0.1";
-        try {
-            android.content.pm.PackageInfo pi =
-                    getPackageManager().getPackageInfo(getPackageName(), 0);
-            if (pi.versionName != null && !pi.versionName.isEmpty()) launcher = pi.versionName;
-        } catch (Throwable t) { /* 拿不到就回退 1.0 */ }
-        return "启动器 " + launcher + " / 游戏 " + readGameStamp();
+        return "游戏 " + readGameStamp();
     }
 
     /** 读取游戏版本：空壳启动器的已安装版本戳（filesDir/nodejs-project/.launcher-version，内容为上游 tag）。 */
@@ -2427,13 +2422,46 @@ public class MainActivity extends Activity {
         sp.edit().putLong("lastAutoCheck", now).apply();
         if (GameUpdater.hasPending(this)) return;
         if (UpdateService.isDownloading()) return;
+        // 两路同时查：游戏包 + 启动器。2026-11-29 用户要求：自动检查**只弹提示**，
+        // 不再自动下载（原逻辑发现新版直接 startLauncherUpdate 静默下载，已删）；
+        // 两条提示分开弹、至少间隔 3 秒（Toast 排队会被后者顶掉，需要延时错开）。
+        final long firstAt = SystemClock.uptimeMillis();
         new Thread(() -> {
-            UpdateRepo.Latest r = UpdateRepo.fetchLatest();
-            if (r.err != null || r.tag == null || r.tag.isEmpty()) return;
-            String curD = versionDigits(GameUpdater.installedVersion(this));
-            String latD = versionDigits(r.tag);
-            if (latD.isEmpty() || latD.equals(curD)) return;
-            ui.post(() -> startLauncherUpdate(r.tag, r.name, true));
+            UpdateRepo.Latest g = UpdateRepo.fetchLatest();
+            boolean gameNew = false, launcherNew = false;
+            String gameTag = null, gameName = null, launchTag = null, launchName = null;
+            if (g.err == null && g.tag != null && !g.tag.isEmpty()) {
+                String curD = versionDigits(GameUpdater.installedVersion(this));
+                String latD = versionDigits(g.tag);
+                if (!latD.isEmpty() && !latD.equals(curD)) {
+                    gameNew = true;
+                    gameTag = g.tag;
+                    gameName = (g.name != null && !g.name.isEmpty()) ? g.name : g.tag;
+                }
+            }
+            UpdateRepo.Latest l = UpdateRepo.fetchLauncherLatest();
+            if (l.err == null && l.tag != null && !l.tag.isEmpty()) {
+                String curD = versionDigits(launcherVersion());
+                String latD = versionDigits(l.tag);
+                if (!latD.isEmpty() && !latD.equals(curD)) {
+                    launcherNew = true;
+                    launchTag = l.tag;
+                    launchName = (l.name != null && !l.name.isEmpty()) ? l.name : l.tag;
+                }
+            }
+            final boolean fGame = gameNew, fLaunch = launcherNew;
+            final String fGameTag = gameTag, fGameName = gameName;
+            final String fLaunchTag = launchTag, fLaunchName = launchName;
+            ui.post(() -> {
+                // 游戏包提示先弹；启动器提示延后 ≥3 秒（同一时间两个 Toast 会互相顶掉）
+                if (fGame) showToast("游戏有新版本：" + fGameName + "（菜单「检查更新」可下载）");
+                if (fGame && fLaunch) {
+                    ui.postDelayed(() -> showToast("启动器有新版本：" + fLaunchName + "（菜单「检查更新」可更新）"),
+                            firstAt + 3000 - SystemClock.uptimeMillis());
+                } else if (fLaunch) {
+                    showToast("启动器有新版本：" + fLaunchName + "（菜单「检查更新」可更新）");
+                }
+            });
         }).start();
     }
 
