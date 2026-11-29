@@ -151,6 +151,7 @@ public class MainActivity extends Activity {
     private LinearLayout menuWanRow;       // 外部连接穿透网址输入框（默认隐藏）
     private EditText menuWanInput;         // 穿透网址输入框
     private TextView menuWanJoin;          // 「加入」按钮
+    private TextView menuZoomLabel;        // 「界面缩放」项（显示当前百分比）
     private TextView menuUpdateItem;         // 「检查更新」项（下载/检查时改写文本显示进度）
     private final LauncherBridge bridge = new LauncherBridge();
 
@@ -436,6 +437,8 @@ public class MainActivity extends Activity {
                 if (isGameServerUrl(url)) {
                     String uiJs = loadInjectUiJs();
                     if (uiJs != null && !uiJs.isEmpty()) v.evaluateJavascript(uiJs, null);
+                    // 恢复用户设置的界面缩放（每次页面加载后都要重推 —— zoom 不随页面保留）
+                    pushZoomToWeb();
                 }
 
                 // 远程加入成功 → 弹「成功进入联机」（只在由 go(远程地址) 触发的那次加载完成时）
@@ -639,6 +642,9 @@ public class MainActivity extends Activity {
         menuWanRow.addView(menuWanInput);
         menuWanRow.addView(menuWanJoin);
         menuPanel.addView(menuWanRow);
+        // 界面缩放：拉条调 UI 缩放（棋盘 canvas 不受影响 —— 上游渲染器按 clientWidth 绘制，
+        // zoom 会被数学抵消，棋盘物理尺寸恒定；控件/文字/弹窗正常跟随缩放）
+        menuZoomLabel = addMenuItem(menuPanel, "界面缩放：100%", this::showZoomDialog, true); // 弹窗不收起菜单
         addMenuItem(menuPanel, "关于", this::showAbout);
 
         // ---------- 启动画面（游戏美术风格：近黑墨绿灰底 + 薄荷辉光 + 网格 + 扫描线 + 四角括号框 + 旋转六边形）----------
@@ -1504,6 +1510,75 @@ public class MainActivity extends Activity {
                 .create();
         d.show();
         themeDialog(d);
+    }
+
+    // ---------- 界面缩放（2026-11-29）----------
+    // 用 CSS zoom 缩放网页 UI：控件/文字/弹窗跟随缩放，棋盘 canvas 不变 —— 上游渲染器按
+    // host.clientWidth/clientHeight 绘制，zoom 会让 clientWidth 除以 zoom、渲染器再乘回 zoom，
+    // 两者数学抵消，棋盘物理尺寸恒定（2026-10-11 实测记录；当年弃用 zoom 正因为它「只放大 UI」，
+    // 现在这恰好是想要的行为）。触摸坐标由浏览器自动换算，无点击偏移。
+    private static final int ZOOM_MIN = 50;     // %
+    private static final int ZOOM_MAX = 300;    // %
+    private static final int ZOOM_DEFAULT = 100;
+
+    private int zoomPercent() {
+        int v = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("uiZoom", ZOOM_DEFAULT);
+        return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v));
+    }
+
+    private void showZoomDialog() {
+        android.widget.SeekBar seek = new android.widget.SeekBar(this);
+        seek.setMax((ZOOM_MAX - ZOOM_MIN) / 5);                       // 5% 一格
+        seek.setProgress((zoomPercent() - ZOOM_MIN) / 5);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = dp(10);
+        box.setPadding(pad, pad, pad, pad);
+        TextView val = new TextView(this);
+        val.setText("界面缩放：" + zoomPercent() + "%\n（棋盘保持原比例，仅缩放界面）");
+        val.setTextColor(Color.parseColor("#CFEFE3"));
+        val.setTextSize(13f);
+        val.setPadding(0, dp(4), 0, dp(8));
+        box.addView(val);
+        box.addView(seek, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("界面缩放")
+                .setView(box)
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("重置 100%", (dlg, w) -> applyZoom(ZOOM_DEFAULT))
+                .create();
+        d.show();
+        themeDialog(d);
+        seek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int progress, boolean fromUser) {
+                int pct = ZOOM_MIN + progress * 5;
+                val.setText("界面缩放：" + pct + "%\n（棋盘保持原比例，仅缩放界面）");
+                if (fromUser) applyZoom(pct);                          // 拖动实时生效 + 存档
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) { }
+        });
+    }
+
+    /** 应用界面缩放：写 CSS zoom 变量 + 持久化 + 刷新菜单标题。网页侧由 inject.js 的缩放段消费。 */
+    private void applyZoom(int pct) {
+        pct = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, pct));
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("uiZoom", pct).apply();
+        if (menuZoomLabel != null) menuZoomLabel.setText("界面缩放：" + pct + "%");
+        pushZoomToWeb();
+    }
+
+    /** 把当前缩放推给网页（主线程调用；用 evaluateJavascript 实时改 CSS 变量）。 */
+    private void pushZoomToWeb() {
+        if (web == null) return;
+        int pct = zoomPercent();
+        float k = pct / 100f;
+        String js = "(function(){try{document.documentElement.style.setProperty('--xj-zoom'," + k + ");"
+                + "document.documentElement.style.zoom=" + (k == 1f ? "''" : "'" + k + "'") + ";}catch(e){}})();";
+        runOnUiThread(() -> {
+            try { web.evaluateJavascript(js, null); } catch (Throwable t) { Log.w(TAG, "pushZoom", t); }
+        });
     }
 
     /**
