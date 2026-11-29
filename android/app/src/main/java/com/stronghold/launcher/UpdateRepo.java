@@ -273,10 +273,47 @@ public final class UpdateRepo {
         if (out.exists()) out.delete();
         if (!tmp.renameTo(out)) tmp.renameTo(out);
         if (out.length() == 0) throw new IOException("空文件");
-        // 校验：必须是有效 zip，且（已知总量时）大小一致 —— 防止把镜像的错误页当成功
+        // 校验：① 头部 PK 魔数（防错误页）② Content-Length（防长度说谎之外的不完整）
+        // ③ EOCD 尾部结构 + 条目数（防静默截断：镜像可能在 Content-Length 一致的情况下
+        //   返回截断内容，只看长度会漏过；EOCD 是 zip 解析前最后一道兜底）
         if (!isZip(out)) throw new IOException("不是有效的 zip（可能被镜像返回了错误页）");
         if (total > 0 && out.length() != total) {
             throw new IOException("下载不完整 " + out.length() + "/" + total);
+        }
+        if (!hasValidEocd(out)) throw new IOException("zip 尾部 EOCD 校验失败（下载疑似被截断）");
+    }
+
+    /** EOCD（End Of Central Directory，0x06054b50）校验：从尾部往前找签名，
+     *  读出「条目数」和「central directory 偏移」并核对偏移+大小 ≈ 文件长度。
+     *  找不到 EOCD 或指针越界都算坏 —— 上游/镜像静默截断时 zip 没有尾巴，必炸这里。 */
+    private static boolean hasValidEocd(File f) {
+        java.io.RandomAccessFile raf = null;
+        try {
+            raf = new java.io.RandomAccessFile(f, "r");
+            long len = raf.length();
+            if (len < 22) return false;                       // EOCD 最小 22 字节
+            long scanFrom = Math.max(0, len - 22 - 65536);    // 注释区最长 65535，多扫一点
+            byte[] tail = new byte[(int) (len - scanFrom)];
+            raf.seek(scanFrom);
+            raf.readFully(tail);
+            for (int i = tail.length - 22; i >= 0; i--) {
+                if ((tail[i] & 0xFF) == 0x50 && (tail[i + 1] & 0xFF) == 0x4B
+                        && (tail[i + 2] & 0xFF) == 0x05 && (tail[i + 3] & 0xFF) == 0x06) {
+                    int entries = (tail[i + 10] & 0xFF) | ((tail[i + 11] & 0xFF) << 8);
+                    long cdSize = (tail[i + 12] & 0xFF) | ((tail[i + 13] & 0xFF) << 8)
+                            | ((tail[i + 14] & 0xFF) << 16) | ((long) (tail[i + 15] & 0xFF) << 24);
+                    long cdOfs = (tail[i + 16] & 0xFF) | ((tail[i + 17] & 0xFF) << 8)
+                            | ((tail[i + 18] & 0xFF) << 16) | ((long) (tail[i + 19] & 0xFF) << 24);
+                    if (entries <= 0 || cdSize <= 0) return false;
+                    // central directory 起点 + 大小 + EOCD 自身应正好顶到文件尾（无注释时）
+                    return cdOfs + cdSize <= len && cdOfs > 0 && len - (cdOfs + cdSize) < 22 + 65535;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (raf != null) try { raf.close(); } catch (Throwable ignored) { }
         }
     }
 
