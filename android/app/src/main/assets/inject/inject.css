@@ -577,6 +577,11 @@ html { zoom: var(--xj-zoom, 1); }
   /* 货币框（含「收起」按钮）只有 64px 高，比卡片矮 26px、底部悬空；
      拉到与卡片同高，收起按钮随 flex 布局自然贴底 */
   .shopbar--reg .funds { height: 2.25rem !important; align-self: stretch !important; }
+  /* 对局顶部盟约信息条：上游窄屏布局装不下全部徽章（5 枚 166px > 164px 可视宽，
+     最后一枚被裁、必须滑动）且偏移不居中。加宽容器并真正居中（2026-11-29 真机调定） */
+  .gm__bonds { width: auto !important; min-width: 280px !important;
+               left: 50% !important; right: auto !important; transform: translateX(-50%) !important; }
+  .gm__bonds .bstrip-scroll { width: auto !important; min-width: 230px !important; }
 
   /* ── 对局顶部盟约信息条：居中 + 加宽（2026-11-30 用户确认）──────────────
      上游窄屏下 .gm__bonds 被固定宽度锁死（216px），内部 .bstrip-scroll 只有
