@@ -5,13 +5,13 @@
 ![version](https://img.shields.io/badge/version-0.1-2ea44f)
 ![license](https://img.shields.io/badge/code%20license-GPL--3.0--or--later-blue)
 ![platform](https://img.shields.io/badge/platform-Android%2011%2B%20%7C%20arm64-3DDC84)
-![made by AI](https://img.shields.io/badge/made%20by-100%25%20AI-ff69b4)
+![made by 蓝色大肥鱼](https://img.shields.io/badge/made%20by-100%25%20%E8%93%9D%E8%89%B2%E5%A4%A7%E8%82%A5%E9%B1%BC-ff69b4)
 
 ## 声明
 
 > [!IMPORTANT]
-> ### 🤖 本项目完全由 AI 制作 （是的，包括这个README）
-> 本项目的**全部代码、界面、架构与本文档，100% 由 AI（WorkBuddy）编写**，人类只负责提出需求与真机测试。
+> ### 🤖 本项目完全由蓝色大肥鱼制作 （是的，包括这个README）
+> 本项目的**全部代码、界面、架构与本文档，100% 由蓝色大肥鱼编写**，人类只负责提出需求与真机测试。
 > 请以「AI 生成项目」的预期来使用它 —— 可能有个别粗糙、欠打磨之处，欢迎通过 Issue 反馈。
 
 > [!TIP]
@@ -234,7 +234,7 @@ Windows / PowerShell 下用 **`gradlew.bat`** 代替 `./gradlew`。产物：
 - [**sganggs/Stronghold-Protocol**](https://github.com/sganggs/Stronghold-Protocol) —— 上游同人复刻，本启动器的全部游戏内容来源。
 - [**nodejs-mobile**](https://github.com/nodejs-mobile) / [**Node.js**](https://nodejs.org/) —— 内嵌的 Node 运行时（`libnode.so`）。
 - **上海鹰角网络（Hypergryph）/ Yostar** —— 《明日方舟》及「卫戍协议」玩法版权方。
-- **WorkBuddy** —— 本项目的全部代码与文档由 AI 编写。
+- **蓝色大肥鱼** —— 本项目的全部代码与文档由我编写。
 
 感谢上游作者与维护者，以及鹰角网络带来的这款游戏。
 
@@ -242,7 +242,7 @@ Windows / PowerShell 下用 **`gradlew.bat`** 代替 `./gradlew`。产物：
 
 欢迎提 Issue 反馈 bug 或改进建议，也欢迎 PR：
 
-- 本项目由 AI 编写，风格可能与常规项目不同；发现问题直接开 Issue 即可。
+- 本项目由蓝色大肥鱼编写，风格可能与常规项目不同；发现问题直接开 Issue 即可。
 - **请不要提交任何游戏素材文件**（游戏本体不进本仓库，也不要用本仓库分发素材）。
 - 本项目坚持非商业：请不要提交广告、付费、打赏等任何形式的变现功能。
 - 提交的代码将以 GPL-3.0-or-later 发布。
@@ -253,7 +253,7 @@ Windows / PowerShell 下用 **`gradlew.bat`** 代替 `./gradlew`。产物：
 
 An **unofficial, non-commercial Android launcher** for the fan remake [sganggs/Stronghold-Protocol](https://github.com/sganggs/Stronghold-Protocol). It bundles a Node.js runtime (`libnode`) so the game server runs **on the phone itself** — no PC, no root, play in a built-in WebView.
 
-- **Made by AI:** all of this project's code, UI, architecture and docs were written **100 % by AI (WorkBuddy)**; a human only provided requirements and on-device testing. Expect an "AI-generated project" — rough edges are possible; issues welcome.
+- **Made by 蓝色大肥鱼:** all of this project's code, UI, architecture and docs were written **100 % by 蓝色大肥鱼**; a human only provided requirements and on-device testing. Expect an "AI-generated project" — rough edges are possible; issues welcome.
 - **Bundles no game content:** the APK is only the launcher shell. On first launch it downloads the **full bundle** (~556 MB, art & audio included) from the upstream [Releases](https://github.com/sganggs/Stronghold-Protocol/releases) via a multi-mirror race, extracts it and starts the server. In-app updates fetch only the small incremental `-update.zip` and show that release's changelog.
 - **Install:** grab the APK from this repo's Releases (Android 11+ / arm64-v8a); first launch needs ~556 MB (Wi-Fi recommended).
 - **Play with friends:** menu → switch *LAN / External*, copy the LAN address for a same-Wi-Fi friend, or paste an invite link to join.
